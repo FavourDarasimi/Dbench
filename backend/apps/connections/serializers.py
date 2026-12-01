@@ -71,9 +71,13 @@ class ConnectionSerializer(serializers.ModelSerializer):
             "id", "name", "engine", "host", "port", "db_name", "username",
             "password", "database_url", "ssl_mode", "ssh_config", "read_only",
             "environment", "is_production", "require_approval",
+            "connection_status", "last_tested_at", "last_failure_category",
             "has_password", "has_ssh_password", "created_at", "updated_at",
         ]
-        read_only_fields = ["id", "created_at", "updated_at"]
+        read_only_fields = [
+            "id", "connection_status", "last_tested_at", "last_failure_category",
+            "created_at", "updated_at",
+        ]
 
     def to_internal_value(self, data):
         database_url = data.get("database_url")
@@ -145,12 +149,22 @@ class ConnectionSerializer(serializers.ModelSerializer):
         validated_data.pop("database_url", None)
         password = validated_data.pop("password", None)
         ssh = validated_data.pop("ssh_config", serializers.empty)
+        connection_fields = {"engine", "host", "port", "db_name", "username", "ssl_mode"}
+        config_changed = (
+            any(field in validated_data for field in connection_fields)
+            or bool(password)
+            or ssh is not serializers.empty
+        )
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
         if password:
             instance.encrypted_password = encrypt(password)
         if ssh is not serializers.empty:
             instance.encrypted_ssh_config = self._encrypt_ssh(ssh)
+        if config_changed:
+            instance.connection_status = Connection.HealthStatus.UNKNOWN
+            instance.last_tested_at = None
+            instance.last_failure_category = ""
         instance.save()
         return instance
 

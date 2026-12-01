@@ -6,7 +6,7 @@ from rest_framework.exceptions import NotFound
 
 from .models import Connection
 from .serializers import ConnectionSerializer, ConnectionTestSerializer
-from .services import config_from_connection, run_connection_test
+from .services import config_from_connection, record_connection_test, run_connection_test
 from .url_parser import parse_database_url
 
 
@@ -41,8 +41,17 @@ class ConnectionTestSavedView(APIView):
         try:
             config = config_from_connection(connection)
         except ValueError as exc:
-            return Response({"ok": False, "error": str(exc), "latency_ms": None, "server_version": None})
-        return Response(run_connection_test(config))
+            result = {
+                "ok": False,
+                "error": str(exc),
+                "latency_ms": None,
+                "server_version": None,
+                "failure_category": "other",
+            }
+        else:
+            result = run_connection_test(config)
+        record_connection_test(connection, result)
+        return Response(result)
 
 
 class ParseDatabaseURLView(APIView):

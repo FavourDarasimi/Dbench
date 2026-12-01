@@ -16,6 +16,12 @@ import { cn } from "@/lib/utils";
 import { useWorkspaceStore } from "@/lib/stores/workspace-store";
 import type { Connection } from "@/lib/types";
 
+function statusDotClass(status?: Connection["connection_status"]) {
+  if (status === "connected") return "bg-emerald-400 shadow-[0_0_6px_rgba(16,185,129,0.5)]";
+  if (status === "disconnected") return "bg-red-400 shadow-[0_0_6px_rgba(248,113,113,0.35)]";
+  return "bg-zinc-500";
+}
+
 interface ConnectionSwitcherProps {
   collapsed: boolean;
 }
@@ -88,12 +94,15 @@ export function ConnectionSwitcher({ collapsed }: ConnectionSwitcherProps) {
         >
           <div className="flex min-w-0 items-center gap-2">
             <span
-              className={cn(
-                "size-1.5 rounded-full shrink-0",
-                activeConnection
-                  ? "bg-emerald-400 shadow-[0_0_6px_rgba(16,185,129,0.5)]"
-                  : "bg-zinc-600"
-              )}
+              aria-hidden="true"
+              title={
+                activeConnection?.connection_status === "disconnected"
+                  ? "Last connection test failed. Retry it from Manage connections."
+                  : activeConnection?.connection_status === "connected"
+                  ? "Last connection test succeeded."
+                  : "Connection has not been tested."
+              }
+              className={cn("size-1.5 rounded-full shrink-0", statusDotClass(activeConnection?.connection_status))}
             />
             <span className="truncate text-zinc-200 group-hover:text-white font-medium">
               {activeConnection?.name || (isLoading ? "Loading…" : "No database")}
@@ -114,7 +123,11 @@ export function ConnectionSwitcher({ collapsed }: ConnectionSwitcherProps) {
             type="button"
             onClick={() => setDropdownOpen((prev) => !prev)}
             aria-label="Switch active database connection"
-            title={activeConnection ? `Active: ${activeConnection.name}` : "Switch connection"}
+            title={
+              activeConnection
+                ? `Active: ${activeConnection.name} (${activeConnection.connection_status})`
+                : "Switch connection"
+            }
             className={cn(
               "relative flex size-8 items-center justify-center rounded-[3px] text-zinc-400 transition-colors",
               "hover:bg-zinc-800/70 hover:text-white cursor-pointer",
@@ -123,7 +136,10 @@ export function ConnectionSwitcher({ collapsed }: ConnectionSwitcherProps) {
           >
             <HugeiconsIcon icon={ServerStackIcon} className="size-4" />
             {activeConnection && (
-              <span className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-emerald-400 shadow-[0_0_4px_rgba(16,185,129,0.7)]" />
+              <span
+                aria-hidden="true"
+                className={cn("absolute top-1.5 right-1.5 size-1.5 rounded-full", statusDotClass(activeConnection.connection_status))}
+              />
             )}
           </button>
         </div>
@@ -164,9 +180,8 @@ export function ConnectionSwitcher({ collapsed }: ConnectionSwitcherProps) {
                       <span
                         className={cn(
                           "size-1.5 rounded-full shrink-0",
-                          isActive
-                            ? "bg-emerald-400 shadow-[0_0_6px_rgba(16,185,129,0.5)]"
-                            : "bg-zinc-600 group-hover:bg-zinc-400"
+                          statusDotClass(conn.connection_status),
+                          !isActive && conn.connection_status !== "disconnected" && "group-hover:bg-zinc-400"
                         )}
                       />
                       <span className="truncate">{conn.name}</span>

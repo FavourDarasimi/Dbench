@@ -21,6 +21,7 @@ import { Button } from "@/components/ui/button";
 import { DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { FieldError, Input, Label } from "@/components/ui/input";
 import { api, apiPost, apiPatch } from "@/lib/api";
+import { connectionFailureLabel } from "@/lib/connection-health";
 import { useWorkspaceStore } from "@/lib/stores/workspace-store";
 import type { Connection, ConnectionPayload, Engine, SslMode, TestResult } from "@/lib/types";
 
@@ -263,6 +264,7 @@ export function ConnectionForm({
         error: err instanceof Error ? err.message : "Connection failed",
         latency_ms: null,
         server_version: null,
+        failure_category: "other",
       });
     } finally {
       setTesting(false);
@@ -337,6 +339,7 @@ export function ConnectionForm({
         error: err instanceof Error ? err.message : "Connection failed",
         latency_ms: null,
         server_version: null,
+        failure_category: "other",
       });
     } finally {
       setTesting(false);
@@ -407,6 +410,7 @@ export function ConnectionForm({
 
       {testResult && (
         <div
+          role={testResult.ok ? "status" : "alert"}
           className={`flex items-start gap-2 p-2.5 rounded-lg text-xs border ${
             testResult.ok
               ? "bg-emerald-950/40 border-emerald-500/30 text-emerald-300"
@@ -423,7 +427,10 @@ export function ConnectionForm({
                 Connected in <strong className="font-mono">{testResult.latency_ms} ms</strong> — {testResult.server_version}
               </span>
             ) : (
-              <span>{testResult.error || "Connection failed"}</span>
+              <span>
+                <strong>{connectionFailureLabel(testResult.failure_category)}:</strong>{" "}
+                {testResult.error || "Connection failed"}
+              </span>
             )}
           </div>
         </div>
@@ -525,7 +532,7 @@ export function ConnectionForm({
               className="bg-zinc-900/80 border-zinc-800 text-zinc-300 hover:bg-zinc-800 hover:text-white text-xs h-9 cursor-pointer transition-colors"
             >
               {testing ? <Spinner className="size-3.5 text-emerald-400" /> : <HugeiconsIcon icon={PlayIcon} className="size-3.5 text-zinc-400" />}
-              <span>Test</span>
+              <span>{testResult?.ok === false ? "Retry test" : "Test"}</span>
             </Button>
 
             <Button
@@ -799,7 +806,7 @@ export function ConnectionForm({
               className="bg-zinc-900/80 border-zinc-800 text-zinc-300 hover:bg-zinc-800 hover:text-white text-xs h-9 cursor-pointer transition-colors"
             >
               {testing ? <Spinner className="size-3.5 text-emerald-400" /> : <HugeiconsIcon icon={PlayIcon} className="size-3.5 text-zinc-400" />}
-              <span>Test</span>
+              <span>{testResult?.ok === false ? "Retry test" : "Test"}</span>
             </Button>
 
             <Button

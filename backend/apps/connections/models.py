@@ -24,6 +24,18 @@ class Connection(models.Model):
         STAGING = "staging", "Staging"
         DEVELOPMENT = "development", "Development"
 
+    class HealthStatus(models.TextChoices):
+        UNKNOWN = "unknown", "Not checked"
+        CONNECTED = "connected", "Connected"
+        DISCONNECTED = "disconnected", "Disconnected"
+
+    class FailureCategory(models.TextChoices):
+        CREDENTIALS = "credentials", "Credentials"
+        NETWORK = "network", "Network / host"
+        SSL = "ssl", "SSL / TLS"
+        SSH = "ssh", "SSH tunnel"
+        OTHER = "other", "Other"
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     owner = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="connections"
@@ -45,6 +57,18 @@ class Connection(models.Model):
     )
     is_production = models.BooleanField(default=False)
     require_approval = models.BooleanField(default=False)
+    connection_status = models.CharField(
+        max_length=16,
+        choices=HealthStatus.choices,
+        default=HealthStatus.UNKNOWN,
+    )
+    last_tested_at = models.DateTimeField(null=True, blank=True)
+    last_failure_category = models.CharField(
+        max_length=16,
+        choices=FailureCategory.choices,
+        blank=True,
+        default="",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

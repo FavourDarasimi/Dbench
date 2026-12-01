@@ -12,12 +12,14 @@ import socket
 import time
 
 from django.conf import settings
+from django.utils import timezone
 import psycopg
 import pymysql
 from sshtunnel import SSHTunnelForwarder
 
 from config.exceptions import sanitize_message
 from .crypto import decrypt
+from .models import Connection
 
 BLOCKED_IP_NETWORKS = [
     ipaddress.ip_network("169.254.0.0/16"),   # IPv4 Link-Local / Cloud Metadata (IMDS)
@@ -147,14 +149,63 @@ def _friendly_error(exc: Exception) -> str:
     return cleaned[:300]
 
 
+def _failure_category(exc: Exception, phase: str) -> str:
+    if phase == "ssh":
+        return "ssh"
+
+    message = str(exc).lower()
+    if any(term in message for term in ("password authentication failed", "access denied for user", "authentication failed")):
+        return "credentials"
+    if any(term in message for term in ("ssl", "tls", "certificate", "encryption")):
+        return "ssl"
+    if any(
+        term in message
+        for term in (
+            "connection refused",
+            "connection timed out",
+            "timed out",
+            "could not connect",
+            "name or service not known",
+            "temporary failure in name resolution",
+            "getaddrinfo failed",
+            "no route to host",
+            "network is unreachable",
+            "prohibited",
+            "not permitted",
+        )
+    ):
+        return "network"
+    return "other"
+
+
+def record_connection_test(connection, result: dict) -> None:
+    connection.connection_status = (
+        Connection.HealthStatus.CONNECTED if result["ok"] else Connection.HealthStatus.DISCONNECTED
+    )
+    connection.last_tested_at = timezone.now()
+    connection.last_failure_category = result.get("failure_category") or ""
+    connection.save(update_fields=[
+        "connection_status",
+        "last_tested_at",
+        "last_failure_category",
+    ])
+
+
 def run_connection_test(config: dict) -> dict:
     engine = config.get("engine")
     if engine not in ("postgres", "mysql"):
-        return {"ok": False, "error": f"Unsupported engine: {engine}", "latency_ms": None, "server_version": None}
+        return {
+            "ok": False,
+            "error": f"Unsupported engine: {engine}",
+            "latency_ms": None,
+            "server_version": None,
+            "failure_category": "other",
+        }
 
     host, port = config["host"], int(config["port"])
     ssh = config.get("ssh_config") or {}
     tunnel = None
+    phase = "network"
     try:
         validate_connection_host(host)
         if ssh.get("enabled"):
@@ -164,21 +215,36 @@ def run_connection_test(config: dict) -> dict:
                     "error": "SSH tunnel is enabled but its host/username is missing.",
                     "latency_ms": None,
                     "server_version": None,
+                    "failure_category": "ssh",
                 }
+            phase = "ssh"
             validate_connection_host(ssh["host"])
             tunnel = _open_tunnel(ssh, host, port)
             tunnel.start()
             host, port = "127.0.0.1", tunnel.local_bind_port
 
+        phase = "network"
         started = time.perf_counter()
         if engine == "postgres":
             version = _test_postgres(config, host, port)
         else:
             version = _test_mysql(config, host, port)
         latency_ms = int((time.perf_counter() - started) * 1000)
-        return {"ok": True, "error": None, "latency_ms": latency_ms, "server_version": version}
+        return {
+            "ok": True,
+            "error": None,
+            "latency_ms": latency_ms,
+            "server_version": version,
+            "failure_category": None,
+        }
     except Exception as exc:  # noqa: BLE001 - driver errors must reach the UI verbatim
-        return {"ok": False, "error": _friendly_error(exc), "latency_ms": None, "server_version": None}
+        return {
+            "ok": False,
+            "error": _friendly_error(exc),
+            "latency_ms": None,
+            "server_version": None,
+            "failure_category": _failure_category(exc, phase),
+        }
     finally:
         if tunnel is not None:
             try:

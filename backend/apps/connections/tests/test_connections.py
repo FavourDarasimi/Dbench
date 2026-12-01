@@ -231,6 +231,37 @@ def test_draft_test_failure_returns_error_payload(auth_client, monkeypatch):
     assert "password authentication failed" in resp.data["error"]
 
 
+@pytest.mark.parametrize(
+    ("error_message", "expected_category"),
+    [
+        ("Connection refused", "network"),
+        ("certificate verify failed", "ssl"),
+    ],
+)
+def test_draft_test_classifies_connection_failures(
+    auth_client, monkeypatch, error_message, expected_category
+):
+    def fake_connect(**kwargs):
+        raise RuntimeError(error_message)
+
+    monkeypatch.setattr("apps.connections.services.psycopg", SimpleNamespace(connect=fake_connect))
+    response = auth_client.post(
+        "/api/connections/test/",
+        {
+            "engine": "postgres",
+            "host": "db.example.internal",
+            "port": 5432,
+            "db_name": "appdb",
+            "username": "app",
+        },
+        format="json",
+    )
+
+    assert response.status_code == 200
+    assert response.data["ok"] is False
+    assert response.data["failure_category"] == expected_category
+
+
 def test_draft_test_missing_port_defaults_per_engine(auth_client, monkeypatch):
     seen = {}
 
@@ -283,6 +314,37 @@ def test_saved_test_decrypts_stored_password(auth_client, connection_factory, mo
     assert resp.status_code == 200, resp.data
     assert resp.data["ok"] is True
     assert seen["password"] == "db-pass-123"
+    conn.refresh_from_db()
+    assert conn.connection_status == Connection.HealthStatus.CONNECTED
+    assert conn.last_tested_at is not None
+    assert conn.last_failure_category == ""
+
+
+def test_saved_test_failure_persists_category_and_config_edit_resets_health(
+    auth_client, connection_factory, monkeypatch
+):
+    def fake_connect(**kwargs):
+        raise RuntimeError('password authentication failed for user "app"')
+
+    monkeypatch.setattr("apps.connections.services.psycopg", SimpleNamespace(connect=fake_connect))
+    conn = connection_factory()
+
+    response = auth_client.post(f"/api/connections/{conn.id}/test/")
+    assert response.status_code == 200
+    assert response.data["ok"] is False
+    assert response.data["failure_category"] == "credentials"
+
+    conn.refresh_from_db()
+    assert conn.connection_status == Connection.HealthStatus.DISCONNECTED
+    assert conn.last_failure_category == Connection.FailureCategory.CREDENTIALS
+    assert conn.last_tested_at is not None
+
+    updated = auth_client.patch(f"/api/connections/{conn.id}/", {"host": "new-host"}, format="json")
+    assert updated.status_code == 200
+    conn.refresh_from_db()
+    assert conn.connection_status == Connection.HealthStatus.UNKNOWN
+    assert conn.last_tested_at is None
+    assert conn.last_failure_category == ""
 
 
 def test_saved_test_404_for_other_users_connection(auth_client, connection_factory, other_user):

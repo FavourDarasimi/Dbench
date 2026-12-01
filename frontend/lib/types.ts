@@ -32,6 +32,9 @@ export interface Connection {
   environment?: "development" | "staging" | "production";
   is_production?: boolean;
   require_approval?: boolean;
+  connection_status: "unknown" | "connected" | "disconnected";
+  last_tested_at: string | null;
+  last_failure_category: ConnectionFailureCategory | "";
   has_password: boolean;
   has_ssh_password: boolean;
   created_at: string;
@@ -60,7 +63,10 @@ export interface TestResult {
   error: string | null;
   latency_ms: number | null;
   server_version: string | null;
+  failure_category?: ConnectionFailureCategory | null;
 }
+
+export type ConnectionFailureCategory = "credentials" | "network" | "ssl" | "ssh" | "other";
 
 export interface AuthResponse {
   user: User;

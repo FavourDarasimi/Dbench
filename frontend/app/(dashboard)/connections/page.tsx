@@ -21,6 +21,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { api, apiDelete, apiPost } from "@/lib/api";
+import { connectionFailureLabel } from "@/lib/connection-health";
 import { useWorkspaceStore } from "@/lib/stores/workspace-store";
 import type { Connection, TestResult } from "@/lib/types";
 
@@ -69,6 +70,18 @@ export default function ConnectionsPage() {
     try {
       const result = await apiPost<TestResult>(`/connections/${connection.id}/test/`);
       setRowResults((prev) => ({ ...prev, [connection.id]: result }));
+      queryClient.setQueryData<Connection[]>(["connections"], (current) =>
+        current?.map((item) =>
+          item.id === connection.id
+            ? {
+                ...item,
+                connection_status: result.ok ? "connected" : "disconnected",
+                last_tested_at: new Date().toISOString(),
+                last_failure_category: result.failure_category ?? "",
+              }
+            : item
+        )
+      );
     } catch (err) {
       setRowResults((prev) => ({
         ...prev,
@@ -77,6 +90,7 @@ export default function ConnectionsPage() {
           error: err instanceof Error ? err.message : "Test failed",
           latency_ms: null,
           server_version: null,
+          failure_category: "other",
         },
       }));
     } finally {
@@ -179,6 +193,9 @@ export default function ConnectionsPage() {
                     Target
                   </TableHead>
                   <TableHead className="text-zinc-400 font-semibold text-[11px] uppercase tracking-wider h-11 px-4">
+                    Status
+                  </TableHead>
+                  <TableHead className="text-zinc-400 font-semibold text-[11px] uppercase tracking-wider h-11 px-4">
                     Flags
                   </TableHead>
                   <TableHead className="text-right text-zinc-400 font-semibold text-[11px] uppercase tracking-wider h-11 px-4">
@@ -217,6 +234,41 @@ export default function ConnectionsPage() {
 
                       <TableCell className="font-mono text-xs text-zinc-300 px-4 py-3.5">
                         {connection.host}:{connection.port}/{connection.db_name}
+                      </TableCell>
+
+                      <TableCell className="px-4 py-3.5">
+                        <div
+                          className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-1 text-[11px] ${
+                            connection.connection_status === "connected"
+                              ? "border-emerald-500/25 bg-emerald-500/10 text-emerald-300"
+                              : connection.connection_status === "disconnected"
+                              ? "border-red-500/30 bg-red-500/10 text-red-300"
+                              : "border-zinc-700 bg-zinc-900 text-zinc-400"
+                          }`}
+                          title={
+                            connection.last_tested_at
+                              ? `Last checked ${new Date(connection.last_tested_at).toLocaleString()}`
+                              : "Connection has not been tested"
+                          }
+                        >
+                          <span
+                            aria-hidden="true"
+                            className={`size-1.5 rounded-full ${
+                              connection.connection_status === "connected"
+                                ? "bg-emerald-400"
+                                : connection.connection_status === "disconnected"
+                                ? "bg-red-400"
+                                : "bg-zinc-500"
+                            }`}
+                          />
+                          <span>
+                            {connection.connection_status === "connected"
+                              ? "Last test: connected"
+                              : connection.connection_status === "disconnected"
+                              ? `Last test failed · ${connectionFailureLabel(connection.last_failure_category)}`
+                              : "Not checked"}
+                          </span>
+                        </div>
                       </TableCell>
 
                       <TableCell className="px-4 py-3.5">
@@ -267,7 +319,7 @@ export default function ConnectionsPage() {
                             ) : (
                               <HugeiconsIcon icon={PlayIcon} className="size-3.5" />
                             )}
-                            <span>Test</span>
+                            <span>{connection.connection_status === "disconnected" ? "Retry" : "Test"}</span>
                           </Button>
 
                           <Button
@@ -303,14 +355,27 @@ export default function ConnectionsPage() {
                   if (!result) return null;
                   return (
                     <TableRow key={`${connection.id}-result`} className="hover:bg-transparent">
-                      <TableCell colSpan={5} className="p-2.5 bg-black/40">
+                      <TableCell colSpan={6} className="p-2.5 bg-black/40">
                         {result.ok ? (
                           <Alert variant="success" className="bg-emerald-950/40 border-emerald-500/30 text-emerald-300 text-xs py-2">
                             {connection.name}: connected successfully in {result.latency_ms} ms — {result.server_version}
                           </Alert>
                         ) : (
-                          <Alert variant="destructive" className="bg-red-950/40 border-red-500/30 text-red-300 text-xs py-2">
-                            {connection.name}: {result.error}
+                          <Alert variant="destructive" className="flex items-center justify-between gap-3 bg-red-950/40 border-red-500/30 text-red-300 text-xs py-2">
+                            <span className="min-w-0">
+                              <strong>{connection.name} — {connectionFailureLabel(result.failure_category)}:</strong>{" "}
+                              {result.error}
+                            </span>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => runTest(connection)}
+                              disabled={testingId === connection.id}
+                              className="shrink-0 border-red-500/30 bg-red-950/50 text-red-200 hover:bg-red-900/50 hover:text-white"
+                            >
+                              {testingId === connection.id ? <Spinner className="size-3" /> : null}
+                              Retry connection
+                            </Button>
                           </Alert>
                         )}
                       </TableCell>
