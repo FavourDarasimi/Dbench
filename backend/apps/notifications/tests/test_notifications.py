@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
+from datetime import timedelta
 import pytest
+from django.utils import timezone
 from django.contrib.auth import get_user_model
 from rest_framework import status
 from rest_framework.test import APIClient
 
+from apps.audit.models import ChangeRequest
 from apps.connections.models import Connection
+from apps.queries.models import QueryHistory
 from apps.notifications.client import get_pusher_client, reset_pusher_client
 from apps.notifications.events import (
     EventType,
@@ -15,9 +19,8 @@ from apps.notifications.events import (
     notify_query_cancelled,
     notify_query_completed,
     notify_query_failed,
-    notify_query_progress,
-    notify_query_started,
-    notify_schema_updated,
+    notify_change_request_resolved,
+    notify_change_request_submitted,
 )
 
 User = get_user_model()
@@ -157,6 +160,102 @@ class TestPusherAuthEndpoint:
 
 
 @pytest.mark.django_db
+class TestEventPollEndpoint:
+    url = "/api/events/"
+
+    def test_poll_returns_only_events_visible_to_authenticated_user(self, auth_client, other_user):
+        client, user = auth_client
+        own_connection = Connection.objects.create(
+            name="Own DB",
+            engine=Connection.Engine.POSTGRES,
+            host="localhost",
+            port=5432,
+            db_name="own",
+            username="postgres",
+            owner=user,
+        )
+        other_connection = Connection.objects.create(
+            name="Other DB",
+            engine=Connection.Engine.POSTGRES,
+            host="localhost",
+            port=5432,
+            db_name="other",
+            username="postgres",
+            owner=other_user,
+        )
+        QueryHistory.objects.create(
+            user=user,
+            connection=own_connection,
+            sql="SELECT 1",
+            status=QueryHistory.Status.SUCCESS,
+            duration_ms=25,
+            row_count=1,
+        )
+        QueryHistory.objects.create(
+            user=other_user,
+            connection=other_connection,
+            sql="SELECT secret",
+            status=QueryHistory.Status.SUCCESS,
+        )
+        ChangeRequest.objects.create(
+            connection=own_connection,
+            requester=other_user,
+            title="Production change",
+            sql="UPDATE records SET active = true",
+            status=ChangeRequest.Status.PENDING,
+        )
+
+        since = (timezone.now() - timedelta(minutes=1)).isoformat()
+        response = client.get(self.url, {"since": since})
+
+        assert response.status_code == status.HTTP_200_OK
+        events = response.json()["events"]
+        assert [event["event"] for event in events] == [
+            "query.completed",
+            "change_request.submitted",
+        ]
+        assert events[0]["run_id"]
+        assert events[0]["row_count"] == 1
+        assert "sql" not in events[0]
+        assert events[1]["title"] == "Production change"
+        assert all("secret" not in str(event) for event in events)
+
+    def test_poll_returns_resolution_to_requester(self, auth_client, other_user):
+        client, user = auth_client
+        connection = Connection.objects.create(
+            name="Peer DB",
+            engine=Connection.Engine.POSTGRES,
+            host="localhost",
+            port=5432,
+            db_name="peer",
+            username="postgres",
+            owner=other_user,
+        )
+        ChangeRequest.objects.create(
+            connection=connection,
+            requester=user,
+            title="Reviewed change",
+            sql="UPDATE records SET active = true",
+            status=ChangeRequest.Status.REJECTED,
+            reviewed_at=timezone.now(),
+        )
+
+        since = (timezone.now() - timedelta(minutes=1)).isoformat()
+        response = client.get(self.url, {"since": since})
+
+        assert response.status_code == status.HTTP_200_OK
+        assert len(response.json()["events"]) == 1
+        event = response.json()["events"][0]
+        assert event["event"] == "change_request.resolved"
+        assert event["status"] == ChangeRequest.Status.REJECTED
+
+    def test_poll_requires_valid_since_timestamp(self, auth_client):
+        client, _ = auth_client
+        response = client.get(self.url, {"since": "not-a-date"})
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+
+@pytest.mark.django_db
 class TestEventDispatching:
     """Tests for Soketi event dispatcher and helper functions."""
 
@@ -168,14 +267,14 @@ class TestEventDispatching:
         with patch("apps.notifications.client.pusher.Pusher.trigger") as mock_trigger:
             success = dispatch_user_event(
                 user_id=10,
-                event=EventType.QUERY_STARTED,
+                event=EventType.QUERY_COMPLETED,
                 data={"run_id": "run-123"},
             )
             assert success is True
             mock_trigger.assert_called_once()
             channel, event, payload = mock_trigger.call_args[0]
             assert channel == "private-user-10"
-            assert event == EventType.QUERY_STARTED
+            assert event == EventType.QUERY_COMPLETED
             assert payload["run_id"] == "run-123"
             assert "timestamp" in payload
 
@@ -197,7 +296,7 @@ class TestEventDispatching:
         reset_pusher_client()
         success = dispatch_user_event(
             user_id=10,
-            event=EventType.QUERY_STARTED,
+            event=EventType.QUERY_COMPLETED,
             data={},
         )
         assert success is False
@@ -205,20 +304,6 @@ class TestEventDispatching:
     def test_all_helper_functions(self):
         with patch("apps.notifications.events.dispatch_user_event") as mock_dispatch:
             mock_dispatch.return_value = True
-
-            notify_query_started(1, "run-1", "conn-1", sql="SELECT 1")
-            mock_dispatch.assert_called_with(
-                1,
-                EventType.QUERY_STARTED,
-                {"run_id": "run-1", "connection_id": "conn-1", "sql": "SELECT 1"},
-            )
-
-            notify_query_progress(1, "run-1", elapsed_ms=500, message="Executing")
-            mock_dispatch.assert_called_with(
-                1,
-                EventType.QUERY_PROGRESS,
-                {"run_id": "run-1", "elapsed_ms": 500, "message": "Executing"},
-            )
 
             notify_query_completed(1, "run-1", "conn-1", duration_ms=120, row_count=5)
             mock_dispatch.assert_called_with(
@@ -257,11 +342,28 @@ class TestEventDispatching:
                 },
             )
 
-            notify_schema_updated(1, "conn-1")
+            notify_change_request_submitted("req-1", "conn-1", 1, "Deploy update")
             mock_dispatch.assert_called_with(
                 1,
-                EventType.SCHEMA_UPDATED,
-                {"connection_id": "conn-1"},
+                EventType.CHANGE_REQUEST_SUBMITTED,
+                {
+                    "change_request_id": "req-1",
+                    "connection_id": "conn-1",
+                    "title": "Deploy update",
+                    "status": "pending",
+                },
+            )
+
+            notify_change_request_resolved("req-1", "conn-1", 1, "executed", "Deploy update")
+            mock_dispatch.assert_called_with(
+                1,
+                EventType.CHANGE_REQUEST_RESOLVED,
+                {
+                    "change_request_id": "req-1",
+                    "connection_id": "conn-1",
+                    "title": "Deploy update",
+                    "status": "executed",
+                },
             )
 
 
@@ -282,7 +384,6 @@ class TestQueryExecutionRealTimeEvents:
         )
 
         with patch("apps.queries.views.get_driver") as mock_get_driver, \
-             patch("apps.queries.views.notify_query_started") as mock_started, \
              patch("apps.queries.views.notify_query_completed") as mock_completed:
 
             mock_driver = MagicMock()
@@ -299,10 +400,6 @@ class TestQueryExecutionRealTimeEvents:
                 format="json",
             )
             assert resp.status_code == status.HTTP_200_OK
-
-            mock_started.assert_called_once()
-            assert mock_started.call_args[1]["user_id"] == user.id
-            assert mock_started.call_args[1]["sql"] == "SELECT 1"
 
             mock_completed.assert_called_once()
             assert mock_completed.call_args[1]["user_id"] == user.id

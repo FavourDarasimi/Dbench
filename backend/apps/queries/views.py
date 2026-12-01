@@ -29,7 +29,6 @@ from apps.notifications.events import (
     notify_query_cancelled,
     notify_query_completed,
     notify_query_failed,
-    notify_query_started,
 )
 
 from .export import build_streaming_export_response
@@ -158,14 +157,6 @@ class ExecuteQueryView(APIView):
 
         # 5. Execution setup
         run_id = str(uuid.uuid4())
-
-        notify_query_started(
-            user_id=request.user.id,
-            run_id=run_id,
-            connection_id=str(connection.id),
-            sql=sql,
-            database=connection.db_name,
-        )
 
         try:
             result = driver.execute(

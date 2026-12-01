@@ -12,13 +12,12 @@ logger = logging.getLogger(__name__)
 class EventType:
     """Standardized event names dispatched via Soketi / Pusher (PRD F14)."""
 
-    QUERY_STARTED = "query.started"
-    QUERY_PROGRESS = "query.progress"
     QUERY_COMPLETED = "query.completed"
     QUERY_FAILED = "query.failed"
     QUERY_CANCELLED = "query.cancelled"
+    CHANGE_REQUEST_SUBMITTED = "change_request.submitted"
+    CHANGE_REQUEST_RESOLVED = "change_request.resolved"
     EXPORT_READY = "export.ready"
-    SCHEMA_UPDATED = "schema.updated"
 
 
 def get_user_channel(user_id: int | str) -> str:
@@ -51,41 +50,6 @@ def dispatch_user_event(user_id: int | str, event: str, data: dict[str, Any]) ->
             exc,
         )
         return False
-
-
-def notify_query_started(
-    user_id: int | str,
-    run_id: str,
-    connection_id: str,
-    sql: str | None = None,
-    database: str | None = None,
-) -> bool:
-    """Notify frontend that query execution has begun."""
-    data: dict[str, Any] = {
-        "run_id": run_id,
-        "connection_id": str(connection_id),
-    }
-    if sql:
-        data["sql"] = sql[:500]  # truncate long queries in WebSocket payload
-    if database:
-        data["database"] = database
-    return dispatch_user_event(user_id, EventType.QUERY_STARTED, data)
-
-
-def notify_query_progress(
-    user_id: int | str,
-    run_id: str,
-    elapsed_ms: int,
-    message: str | None = None,
-) -> bool:
-    """Notify frontend of query execution progress."""
-    data: dict[str, Any] = {
-        "run_id": run_id,
-        "elapsed_ms": elapsed_ms,
-    }
-    if message:
-        data["message"] = message
-    return dispatch_user_event(user_id, EventType.QUERY_PROGRESS, data)
 
 
 def notify_query_completed(
@@ -143,12 +107,33 @@ def notify_query_cancelled(
     return dispatch_user_event(user_id, EventType.QUERY_CANCELLED, data)
 
 
-def notify_schema_updated(
-    user_id: int | str,
+def notify_change_request_submitted(change_request_id: str, connection_id: str, user_id: int | str, title: str) -> bool:
+    return dispatch_user_event(
+        user_id,
+        EventType.CHANGE_REQUEST_SUBMITTED,
+        {
+            "change_request_id": str(change_request_id),
+            "connection_id": str(connection_id),
+            "title": title,
+            "status": "pending",
+        },
+    )
+
+
+def notify_change_request_resolved(
+    change_request_id: str,
     connection_id: str,
+    user_id: int | str,
+    status: str,
+    title: str,
 ) -> bool:
-    """Notify frontend that cached schema metadata was refreshed."""
-    data = {
-        "connection_id": str(connection_id),
-    }
-    return dispatch_user_event(user_id, EventType.SCHEMA_UPDATED, data)
+    return dispatch_user_event(
+        user_id,
+        EventType.CHANGE_REQUEST_RESOLVED,
+        {
+            "change_request_id": str(change_request_id),
+            "connection_id": str(connection_id),
+            "title": title,
+            "status": status,
+        },
+    )

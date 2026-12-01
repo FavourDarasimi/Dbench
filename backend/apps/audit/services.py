@@ -11,6 +11,10 @@ from apps.connections.models import Connection
 from apps.connections.services import config_from_connection
 from apps.drivers.factory import get_driver
 from apps.explorer.services import schema_cache
+from apps.notifications.events import (
+    notify_change_request_resolved,
+    notify_change_request_submitted,
+)
 from .models import AuditLog, ChangeRequest
 
 logger = logging.getLogger(__name__)
@@ -206,7 +210,7 @@ def create_change_request(
     if not title:
         title = f"{action.capitalize()} on {schema_name}.{table_name}" if table_name else f"SQL Change ({action})"
 
-    return ChangeRequest.objects.create(
+    change_request = ChangeRequest.objects.create(
         connection=connection,
         requester=requester,
         title=title,
@@ -220,6 +224,13 @@ def create_change_request(
         impact_summary=impact_summary,
         status=ChangeRequest.Status.PENDING,
     )
+    notify_change_request_submitted(
+        change_request_id=str(change_request.id),
+        connection_id=str(connection.id),
+        user_id=connection.owner_id,
+        title=change_request.title,
+    )
+    return change_request
 
 
 def approve_and_execute_request(change_request: ChangeRequest, reviewer: Any) -> dict[str, Any]:
@@ -240,6 +251,7 @@ def approve_and_execute_request(change_request: ChangeRequest, reviewer: Any) ->
         change_request.reviewed_at = timezone.now()
         change_request.executed_at = timezone.now()
         change_request.save(update_fields=["status", "reviewer", "reviewed_at", "executed_at"])
+        _notify_change_request_resolved(change_request)
 
         # Record to audit log
         record_audit(
@@ -273,4 +285,17 @@ def reject_change_request(change_request: ChangeRequest, reviewer: Any, comment:
     change_request.reviewed_at = timezone.now()
     change_request.review_comment = comment.strip()
     change_request.save(update_fields=["status", "reviewer", "reviewed_at", "review_comment"])
+    _notify_change_request_resolved(change_request)
     return change_request
+
+
+def _notify_change_request_resolved(change_request: ChangeRequest) -> None:
+    recipient_ids = {change_request.connection.owner_id, change_request.requester_id}
+    for user_id in recipient_ids:
+        notify_change_request_resolved(
+            change_request_id=str(change_request.id),
+            connection_id=str(change_request.connection_id),
+            user_id=user_id,
+            status=change_request.status,
+            title=change_request.title,
+        )

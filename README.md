@@ -17,7 +17,7 @@ docker compose up -d --build
 
 - App: http://localhost:3000 (register — the first account becomes admin)
 - API docs: http://localhost:8000/api/docs/ · schema: `/api/schema/`
-- Real-time (Soketi, week 5-6): ws://localhost:6001 — not wired yet
+- Real-time events: Soketi publishes terminal query outcomes and approval updates; the app polls the API when Soketi is unavailable. Exports currently stream synchronously, so export-ready notifications will apply when background exports are added.
 
 ## Local development
 

@@ -384,17 +384,33 @@ export interface DirectExportRequest {
   max_rows?: number | null;
 }
 
-// ---- Real-time Soketi Event Types (Phase 5) ----
-export interface RealtimeQueryEvent {
-  event: "query.started" | "query.progress" | "query.completed" | "query.failed" | "query.cancelled";
-  run_id: string;
-  connection_id: string;
+// ---- Realtime and REST-poll event types ----
+export type RealtimeEventType =
+  | "query.completed"
+  | "query.failed"
+  | "query.cancelled"
+  | "change_request.submitted"
+  | "change_request.resolved"
+  | "export.ready";
+
+export interface RealtimeEvent {
+  event_id: string;
+  event: RealtimeEventType;
+  run_id?: string;
+  change_request_id?: string;
+  connection_id?: string;
+  title?: string;
   sql?: string;
   duration_ms?: number;
   row_count?: number;
   error?: string;
   status?: string;
   timestamp: string;
+}
+
+export interface RealtimePollResponse {
+  events: RealtimeEvent[];
+  has_more: boolean;
 }
 
 

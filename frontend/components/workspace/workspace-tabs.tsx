@@ -106,7 +106,7 @@ export function WorkspaceTabs({ onOpenCommandPalette, filterType }: WorkspaceTab
                 ? "Soketi real-time event pipeline connected"
                 : connectionState === "connecting"
                 ? "Connecting to Soketi..."
-                : "Real-time service offline - using REST polling fallback"
+                : "Soketi unavailable - polling for query and approval events"
             }
           >
             <span
@@ -123,7 +123,7 @@ export function WorkspaceTabs({ onOpenCommandPalette, filterType }: WorkspaceTab
                 ? "Soketi Live"
                 : connectionState === "connecting"
                 ? "Connecting"
-                : "REST Polling"}
+                : "Polling fallback"}
             </span>
           </div>
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
@@ -18,14 +18,19 @@ import {
 } from "@hugeicons/core-free-icons";
 
 import { RequireAuth, useCurrentUser } from "@/components/auth-guard";
-import { api } from "@/lib/api";
+import { api, apiGet } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { useWorkspaceStore } from "@/lib/stores/workspace-store";
+import { useRealtimeStore } from "@/lib/stores/realtime-store";
 import { subscribeUserChannel, disconnectPusher } from "@/lib/pusher";
 import { ConnectionSwitcher } from "@/components/sidebar/connection-switcher";
+import type { RealtimeEvent, RealtimePollResponse } from "@/lib/types";
 
 function RealtimeSubscriber() {
   const { data: user } = useCurrentUser();
+  const queryClient = useQueryClient();
+  const events = useRealtimeStore((state) => state.events);
+  const lastHandledEventId = useRef<string | null>(null);
 
   useEffect(() => {
     if (user?.id) {
@@ -36,6 +41,65 @@ function RealtimeSubscriber() {
     };
   }, [user?.id]);
 
+  useEffect(() => {
+    const event = events[0];
+    if (!event || event.event_id === lastHandledEventId.current) return;
+    lastHandledEventId.current = event.event_id;
+
+    if (event.event.startsWith("query.")) {
+      void queryClient.invalidateQueries({ queryKey: ["query-history"] });
+    } else if (event.event.startsWith("change_request.")) {
+      void queryClient.invalidateQueries({ queryKey: ["change-requests"] });
+    } else if (event.event === "export.ready") {
+      void queryClient.invalidateQueries({ queryKey: ["exports"] });
+    }
+  }, [events, queryClient]);
+
+  return null;
+}
+
+function RestEventFallback() {
+  const { connectionState } = useRealtimeStore();
+  const sinceRef = useRef(new Date().toISOString());
+  const inFlightRef = useRef(false);
+  const lastErrorAtRef = useRef(0);
+
+  useEffect(() => {
+    if (connectionState === "connected") {
+      sinceRef.current = new Date().toISOString();
+      return;
+    }
+
+    async function pollEvents() {
+      if (inFlightRef.current) return;
+      inFlightRef.current = true;
+      try {
+        const response = await apiGet<RealtimePollResponse>(
+          `/events/?since=${encodeURIComponent(sinceRef.current)}`
+        );
+        const addEvent = useRealtimeStore.getState().addEvent;
+        const events: RealtimeEvent[] = response.events;
+        events.forEach(addEvent);
+        if (!response.has_more) {
+          sinceRef.current = new Date().toISOString();
+        } else if (events.length > 0) {
+          sinceRef.current = events[events.length - 1].timestamp;
+        }
+      } catch (error) {
+        if (Date.now() - lastErrorAtRef.current > 30_000) {
+          console.warn("REST event polling failed; will retry.", error);
+          lastErrorAtRef.current = Date.now();
+        }
+      } finally {
+        inFlightRef.current = false;
+      }
+    }
+
+    void pollEvents();
+    const timer = window.setInterval(() => void pollEvents(), 5_000);
+    return () => window.clearInterval(timer);
+  }, [connectionState]);
+
   return null;
 }
 
@@ -45,6 +109,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   return (
     <RequireAuth>
       <RealtimeSubscriber />
+      <RestEventFallback />
       <div className="flex h-dvh w-full bg-[#0c0c0e] text-zinc-100 selection:bg-emerald-500/25 selection:text-emerald-200 antialiased overflow-hidden">
         <AppSidebar />
         <div className="flex-1 min-w-0 h-full p-0 md:p-3.5 flex flex-col overflow-hidden">

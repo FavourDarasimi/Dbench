@@ -2,7 +2,7 @@
 
 import Pusher, { type Channel } from "pusher-js";
 import { useRealtimeStore, type ConnectionState } from "./stores/realtime-store";
-import type { RealtimeQueryEvent } from "./types";
+import type { RealtimeEvent, RealtimeEventType } from "./types";
 
 let pusherInstance: Pusher | null = null;
 let activeChannel: Channel | null = null;
@@ -77,27 +77,33 @@ export function subscribeUserChannel(userId: string | number) {
     const channel = client.subscribe(channelName);
     activeChannel = channel;
 
-    // Listen for query events
-    const eventTypes = [
-      "query.started",
-      "query.progress",
+    // Listen only for terminal query, approval, and export events.
+    const eventTypes: RealtimeEventType[] = [
       "query.completed",
       "query.failed",
       "query.cancelled",
-    ] as const;
+      "change_request.submitted",
+      "change_request.resolved",
+      "export.ready",
+    ];
 
     for (const evt of eventTypes) {
-      channel.bind(evt, (data: any) => {
-        const eventPayload: RealtimeQueryEvent = {
+      channel.bind(evt, (data: Record<string, unknown>) => {
+        const runId = typeof data.run_id === "string" ? data.run_id : undefined;
+        const changeRequestId =
+          typeof data.change_request_id === "string" ? data.change_request_id : undefined;
+        const eventPayload: RealtimeEvent = {
+          event_id: `${evt}:${runId ?? changeRequestId ?? data.timestamp ?? Date.now()}`,
           event: evt,
-          run_id: data.run_id || "",
-          connection_id: data.connection_id || "",
-          sql: data.sql,
-          duration_ms: data.duration_ms,
-          row_count: data.row_count,
-          error: data.error,
-          status: data.status,
-          timestamp: data.timestamp || new Date().toISOString(),
+          run_id: runId,
+          change_request_id: changeRequestId,
+          connection_id: typeof data.connection_id === "string" ? data.connection_id : undefined,
+          title: typeof data.title === "string" ? data.title : undefined,
+          duration_ms: typeof data.duration_ms === "number" ? data.duration_ms : undefined,
+          row_count: typeof data.row_count === "number" ? data.row_count : undefined,
+          error: typeof data.error === "string" ? data.error : undefined,
+          status: typeof data.status === "string" ? data.status : undefined,
+          timestamp: typeof data.timestamp === "string" ? data.timestamp : new Date().toISOString(),
         };
 
         useRealtimeStore.getState().addEvent(eventPayload);

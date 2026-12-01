@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { useRealtimeStore } from "./realtime-store";
-import type { RealtimeQueryEvent } from "@/lib/types";
+import type { RealtimeEvent } from "@/lib/types";
 
 describe("Phase 5: Real-Time Store & Events", () => {
   beforeEach(() => {
@@ -22,12 +22,12 @@ describe("Phase 5: Real-Time Store & Events", () => {
     expect(useRealtimeStore.getState().connectionState).toBe("unavailable");
   });
 
-  it("records query events and increments unread count", () => {
-    const event1: RealtimeQueryEvent = {
-      event: "query.started",
+  it("records terminal query events and increments unread count once", () => {
+    const event1: RealtimeEvent = {
+      event_id: "query.completed:run-101",
+      event: "query.completed",
       run_id: "run-101",
       connection_id: "conn-1",
-      sql: "SELECT 1;",
       timestamp: new Date().toISOString(),
     };
 
@@ -39,15 +39,19 @@ describe("Phase 5: Real-Time Store & Events", () => {
     expect(state.events[0].run_id).toBe("run-101");
 
     // Add another event
-    const event2: RealtimeQueryEvent = {
-      event: "query.completed",
-      run_id: "run-101",
+    const event2: RealtimeEvent = {
+      event_id: "query.failed:run-102",
+      event: "query.failed",
+      run_id: "run-102",
       connection_id: "conn-1",
       duration_ms: 24,
       row_count: 10,
       timestamp: new Date().toISOString(),
     };
 
+    useRealtimeStore.getState().addEvent(event2);
+    expect(useRealtimeStore.getState().events.length).toBe(2);
+    expect(useRealtimeStore.getState().unreadCount).toBe(2);
     useRealtimeStore.getState().addEvent(event2);
     expect(useRealtimeStore.getState().events.length).toBe(2);
     expect(useRealtimeStore.getState().unreadCount).toBe(2);
@@ -61,7 +65,8 @@ describe("Phase 5: Real-Time Store & Events", () => {
   it("caps events list to latest 50 entries", () => {
     for (let i = 0; i < 60; i++) {
       useRealtimeStore.getState().addEvent({
-        event: "query.started",
+        event_id: `query.completed:run-${i}`,
+        event: "query.completed",
         run_id: `run-${i}`,
         connection_id: "conn-1",
         timestamp: new Date().toISOString(),
